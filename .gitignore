@@ -80,3 +80,6 @@ reports/*
 backend/reports/*
 !backend/reports/.gitkeep
 
+
+# Python virtual environments
+.venv/
