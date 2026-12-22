@@ -20,13 +20,15 @@ Security guarantees:
 
 from __future__ import annotations
 
+import csv
+import io
 import logging
 from collections import defaultdict
 from datetime import datetime
 from typing import Dict, List, Optional, Set
 
 from fastapi import APIRouter, Body, HTTPException, Query
-
+from fastapi.responses import StreamingResponse
 from app.models.ioc import (
     IOC,
     IOCEvidence,
@@ -199,6 +201,10 @@ async def list_iocs(
 # B. IOC Search  (must come before /{ioc_id} to avoid route capture)
 # ─────────────────────────────────────────────────────────────────────────────
 
+# ─────────────────────────────────────────────────────────────────────────────
+# B. IOC Search  (must come before /{ioc_id} to avoid route capture)
+# ─────────────────────────────────────────────────────────────────────────────
+
 @router.get("/search", summary="Multi-criteria IOC search")
 async def search_iocs(
     normalized_value: Optional[str] = Query(None, description="Substring match on normalized_value"),
@@ -215,11 +221,7 @@ async def search_iocs(
 ):
     """
     Investigation-oriented IOC search using existing repository indexes.
-
-    Uses indexed lookups when a specific foreign key is supplied.
-    Returns paginated results sorted by first_seen descending.
     """
-    # Determine base set using most selective available index
     if event_id:
         base = ioc_repository.find_iocs_by_event(event_id)
     elif anomaly_id:
@@ -239,19 +241,121 @@ async def search_iocs(
         status=status,
         validation_status=validation_status,
         normalized_value=normalized_value,
-        session_id=session_id if not (event_id or anomaly_id or incident_id or attack_chain_id) else None,
+        session_id=session_id if not (
+            event_id or anomaly_id or incident_id or attack_chain_id
+        ) else None,
         event_id=None,
         anomaly_id=None,
         incident_id=None,
         attack_chain_id=None,
     )
 
-    filtered.sort(key=lambda i: i.first_seen or datetime.min, reverse=True)
+    filtered.sort(
+        key=lambda i: i.first_seen or datetime.min,
+        reverse=True,
+    )
+
     result = _paginate(filtered, page, page_size)
-    result["items"] = [ioc.model_dump(mode="json") for ioc in result["items"]]
+    result["items"] = [
+        ioc.model_dump(mode="json") for ioc in result["items"]
+    ]
     return result
 
 
+# ─────────────────────────────────────────────────────────────────────────────
+# C. IOC CSV Export
+# ─────────────────────────────────────────────────────────────────────────────
+
+@router.get("/export", summary="Export filtered IOCs as CSV")
+async def export_iocs(
+    ioc_type: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    validation_status: Optional[str] = Query(None),
+    normalized_value: Optional[str] = Query(None),
+    session_id: Optional[str] = Query(None),
+    event_id: Optional[str] = Query(None),
+    anomaly_id: Optional[str] = Query(None),
+    incident_id: Optional[str] = Query(None),
+    attack_chain_id: Optional[str] = Query(None),
+):
+    """Export matching IOCs as a downloadable CSV file."""
+
+    if event_id:
+        all_iocs = ioc_repository.find_iocs_by_event(event_id)
+    elif anomaly_id:
+        all_iocs = ioc_repository.find_iocs_by_anomaly(anomaly_id)
+    elif incident_id:
+        all_iocs = ioc_repository.find_iocs_by_incident(incident_id)
+    elif attack_chain_id:
+        all_iocs = ioc_repository.find_iocs_by_attack_chain(attack_chain_id)
+    elif session_id:
+        all_iocs = ioc_repository.find_iocs_by_session(session_id)
+    else:
+        all_iocs = ioc_repository.list_iocs()
+
+    filtered = _apply_filters(
+        all_iocs,
+        ioc_type=ioc_type,
+        status=status,
+        validation_status=validation_status,
+        normalized_value=normalized_value,
+        session_id=session_id if not (
+            event_id or anomaly_id or incident_id or attack_chain_id
+        ) else None,
+        event_id=None,
+        anomaly_id=None,
+        incident_id=None,
+        attack_chain_id=None,
+    )
+
+    filtered.sort(
+        key=lambda i: i.first_seen or datetime.min,
+        reverse=True,
+    )
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "ioc_id",
+        "ioc_type",
+        "raw_value",
+        "normalized_value",
+        "status",
+        "occurrence_count",
+        "first_seen",
+        "last_seen",
+        "source_sessions",
+        "associated_anomaly_ids",
+        "associated_incident_ids",
+        "associated_chain_ids",
+    ])
+
+    for ioc in filtered:
+        writer.writerow([
+            ioc.id,
+            ioc.ioc_type.value,
+            ioc.raw_value,
+            ioc.normalized_value,
+            ioc.status.value,
+            ioc.occurrence_count,
+            ioc.first_seen.isoformat() if ioc.first_seen else "",
+            ioc.last_seen.isoformat() if ioc.last_seen else "",
+            ";".join(ioc.source_sessions),
+            ";".join(ioc.associated_anomaly_ids),
+            ";".join(ioc.associated_incident_ids),
+            ";".join(ioc.associated_chain_ids),
+        ])
+
+    output.seek(0)
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": 'attachment; filename="ioc_export.csv"'
+        },
+    )
 # ─────────────────────────────────────────────────────────────────────────────
 # D. IOC Summary  (static path — must come before /{ioc_id})
 # ─────────────────────────────────────────────────────────────────────────────
