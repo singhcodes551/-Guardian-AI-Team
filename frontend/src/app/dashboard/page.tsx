@@ -44,6 +44,7 @@ import {
 // Panel Components
 import { LiveThreatGraph } from '@/components/dashboard/LiveThreatGraph';
 import { AnomalySeverityDonut } from '@/components/dashboard/AnomalySeverityDonut';
+import { AlertsDistributionCard } from '@/components/dashboard/AlertsDistributionCard';
 import { AttackChainFlow } from '@/components/dashboard/AttackChainFlow';
 import { DetectionIntelligenceBars } from '@/components/dashboard/DetectionIntelligenceBars';
 import { LiveEventConsole } from '@/components/dashboard/LiveEventConsole';
