@@ -814,7 +814,38 @@ class TestIOCApi(unittest.TestCase):
         self.assertEqual(history[1]["previous_status"], "UNDER_REVIEW")
         self.assertEqual(history[1]["new_status"], "CONFIRMED")
 
+    def test_51_export_empty_repository(self):
+        """CSV export returns headers when the repository is empty."""
+        resp = self.client.get("/api/iocs/export")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("text/csv", resp.headers["content-type"])
+        self.assertIn("ioc_id", resp.text)
+        self.assertIn("raw_value", resp.text)
+
+    def test_52_export_filtered_iocs(self):
+        """CSV export respects IOC type filters."""
+        domain_ioc = _make_ioc(
+            ioc_type=IOCType.DOMAIN,
+            raw_value="example.com",
+            normalized_value="example.com",
+        )
+        ip_ioc = _make_ioc(
+            ioc_type=IOCType.IPV4,
+            raw_value="192.168.1.1",
+            normalized_value="192.168.1.1",
+        )
+
+        ioc_repository.add_ioc(domain_ioc)
+        ioc_repository.add_ioc(ip_ioc)
+
+        resp = self.client.get("/api/iocs/export?ioc_type=domain")
+
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("example.com", resp.text)
+        self.assertNotIn("192.168.1.1", resp.text)
+        self.assertIn(domain_ioc.id, resp.text)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
-
