@@ -1,3 +1,6 @@
+import csv
+import io
+from fastapi.responses import StreamingResponse
 """Incidents router."""
 
 from fastapi import APIRouter, HTTPException, Query
@@ -56,7 +59,86 @@ async def incident_summary(session_id: Optional[str] = Query(None)):
         "severity_distribution": dict(severity_dist),
         "category_distribution": dict(category_dist),
     }
+@router.get("/export")
+async def export_incidents(
+    session_id: Optional[str] = Query(None),
+    severity: Optional[str] = Query(None),
+    status: Optional[str] = Query(None),
+    category: Optional[str] = Query(None),
+):
+    """Export filtered incidents as a CSV file."""
+    sid = session_id or store.active_session_id
 
+    incidents = store.get_incidents(sid or "")
+
+    if severity:
+        severities = [s.strip().upper() for s in severity.split(",")]
+        incidents = [i for i in incidents if i.severity.upper() in severities]
+
+    if status:
+        statuses = [s.strip().lower() for s in status.split(",")]
+        incidents = [i for i in incidents if i.status.value.lower() in statuses]
+
+    if category:
+        categories = [c.strip().lower() for c in category.split(",")]
+        incidents = [
+            i for i in incidents
+            if i.category.value.lower() in categories
+        ]
+
+    output = io.StringIO()
+    writer = csv.writer(output)
+
+    writer.writerow([
+        "Incident ID",
+        "Session ID",
+        "Anomaly ID",
+        "Title",
+        "Category",
+        "Severity",
+        "Status",
+        "Description",
+        "Root Cause Hypothesis",
+        "Potential Impact",
+        "First Seen",
+        "Last Seen",
+        "Created At",
+        "Affected IPs",
+        "Affected Sources",
+        "Evidence",
+        "Remediation Steps",
+    ])
+
+    for incident in incidents:
+        writer.writerow([
+            incident.id,
+            incident.session_id,
+            incident.anomaly_id,
+            incident.title,
+            incident.category.value,
+            incident.severity,
+            incident.status.value,
+            incident.description,
+            incident.root_cause_hypothesis,
+            incident.potential_impact,
+            incident.first_seen.isoformat(),
+            incident.last_seen.isoformat(),
+            incident.created_at.isoformat(),
+            "; ".join(incident.affected_ips),
+            "; ".join(incident.affected_sources),
+            "; ".join(incident.evidence),
+            "; ".join(incident.remediation_steps),
+        ])
+
+    output.seek(0)
+
+    return StreamingResponse(
+        iter([output.getvalue()]),
+        media_type="text/csv",
+        headers={
+            "Content-Disposition": "attachment; filename=incidents_export.csv"
+        },
+    )
 
 @router.get("/{incident_id}")
 async def get_incident(incident_id: str):
